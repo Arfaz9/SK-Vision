@@ -1088,7 +1088,7 @@ $('#go').addEventListener('click', async () => {
       if (vrOn) {
         btn.textContent = 'Exit VR';
 
-        // Scale full 100vw layers to 50% width & 85% height on the left (keeps hand coordinates 100% accurate)
+        // Fill 50% width and 100% height on the left eye (no black top/bottom bars)
         layerIds.forEach(id => {
           const el = document.getElementById(id);
           if (el) {
@@ -1097,15 +1097,15 @@ $('#go').addEventListener('click', async () => {
             el.style.height = '100vh';
             el.style.left = '0';
             el.style.top = '0';
-            el.style.transformOrigin = '0 50%';
-            el.style.transform = (savedTransforms[id] + ' scale(0.5, 0.85)').trim();
+            el.style.transformOrigin = '0 0';
+            el.style.transform = (savedTransforms[id] + ' scale(0.5, 1)').trim();
           }
         });
 
-        // Create matching right-eye container (50vw to 100vw)
+        // Create matching full-height right-eye container (50vw to 100vw)
         rightEyeWrap = document.createElement('div');
         rightEyeWrap.id = 'vr-right-eye';
-        rightEyeWrap.style.cssText = 'position:fixed;top:0;left:50vw;width:100vw;height:100vh;transform-origin:0 50%;transform:scale(0.5, 0.85);overflow:hidden;pointer-events:none;z-index:10;';
+        rightEyeWrap.style.cssText = 'position:fixed;top:0;left:50vw;width:100vw;height:100vh;transform-origin:0 0;transform:scale(0.5, 1);overflow:hidden;pointer-events:none;z-index:10;';
         document.body.appendChild(rightEyeWrap);
 
         // Buffer canvas for camera + WebGL + hand tracking
@@ -1130,7 +1130,7 @@ $('#go').addEventListener('click', async () => {
           if (!vrOn) return;
           loopId = requestAnimationFrame(renderRightEye);
 
-          // Mirror canvases every 2nd frame for smooth 40+ fps
+          // Mirror canvases every 2nd frame for smooth 60 fps
           frameSkip = (frameSkip + 1) % 2;
           if (frameSkip === 0) {
             rightCtx.fillStyle = '#000';
@@ -1143,26 +1143,32 @@ $('#go').addEventListener('click', async () => {
             });
           }
 
-          // Sync ONLY <div> elements inside #world (catches the nested 3D head-tracking camera rig without lag)
+          // Sync #world CSS variables + non-SVG elements (captures 6DoF camera rig regardless of tag name)
           if (worldEl && rightWorldClone) {
-            rightWorldClone.style.perspective = worldEl.style.perspective || getComputedStyle(worldEl).perspective;
-            rightWorldClone.style.perspectiveOrigin = worldEl.style.perspectiveOrigin || getComputedStyle(worldEl).perspectiveOrigin;
+            rightWorldClone.style.perspective = worldEl.style.perspective;
+            rightWorldClone.style.perspectiveOrigin = worldEl.style.perspectiveOrigin;
+            if (worldEl.style.cssText) {
+              // Copy any inline CSS custom properties (--x, --y, --z, etc.) from #world
+              for (let i = 0; i < worldEl.style.length; i++) {
+                const prop = worldEl.style[i];
+                if (prop.startsWith('--')) {
+                  rightWorldClone.style.setProperty(prop, worldEl.style.getPropertyValue(prop));
+                }
+              }
+            }
 
-            const srcDivs = worldEl.getElementsByTagName('div');
-            const dstDivs = rightWorldClone.getElementsByTagName('div');
+            const srcNodes = worldEl.querySelectorAll(':not(svg):not(path):not(circle):not(line):not(polyline):not(polygon):not(rect):not(g)');
+            const dstNodes = rightWorldClone.querySelectorAll(':not(svg):not(path):not(circle):not(line):not(polyline):not(polygon):not(rect):not(g)');
 
-            if (srcDivs.length !== dstDivs.length) {
+            if (srcNodes.length !== dstNodes.length) {
               rightWorldClone.innerHTML = worldEl.innerHTML;
             } else {
-              for (let i = 0; i < srcDivs.length; i++) {
-                const sTransform = srcDivs[i].style.transform;
-                if (dstDivs[i].style.transform !== sTransform) {
-                  dstDivs[i].style.transform = sTransform;
-                }
-                const sDisplay = srcDivs[i].style.display;
-                if (dstDivs[i].style.display !== sDisplay) {
-                  dstDivs[i].style.display = sDisplay;
-                }
+              for (let i = 0; i < srcNodes.length; i++) {
+                const s = srcNodes[i];
+                const d = dstNodes[i];
+                if (d.style.transform !== s.style.transform) d.style.transform = s.style.transform;
+                if (d.style.display !== s.style.display) d.style.display = s.style.display;
+                if (d.style.opacity !== s.style.opacity) d.style.opacity = s.style.opacity;
               }
             }
           }
