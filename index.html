@@ -1069,5 +1069,94 @@ $('#go').addEventListener('click', async () => {
 });
 }
 </script>
+   <button id="vr-split-btn" style="position:fixed;bottom:14px;right:14px;z-index:999999;padding:8px 14px;background:#5ee0ff;color:#000;border:none;border-radius:8px;font-weight:bold;font-size:13px;">
+  Monster VR Split
+</button>
+
+<script>
+  (function() {
+    const btn = document.getElementById('vr-split-btn');
+    let vrOn = false;
+    let rightEyeWrap, rightCanvas, rightCtx, rightWorldClone, loopId;
+
+    btn.addEventListener('click', () => {
+      vrOn = !vrOn;
+      const layerIds = ['cam', 'env', 'gl', 'fx', 'hands', 'world'];
+
+      if (vrOn) {
+        btn.textContent = 'Exit VR';
+
+        // Shrink all main layers to the left eye (50% width)
+        layerIds.forEach(id => {
+          const el = document.getElementById(id);
+          if (el) {
+            el.style.width = '50vw';
+            el.style.left = '0';
+          }
+        });
+
+        // Create right-eye container (50vw to 100vw)
+        rightEyeWrap = document.createElement('div');
+        rightEyeWrap.id = 'vr-right-eye';
+        rightEyeWrap.style.cssText = 'position:fixed;top:0;left:50vw;width:50vw;height:100vh;overflow:hidden;pointer-events:none;z-index:10;';
+        document.body.appendChild(rightEyeWrap);
+
+        // Composite canvas for camera + WebGL + hand tracking
+        rightCanvas = document.createElement('canvas');
+        rightCanvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:1;';
+        rightEyeWrap.appendChild(rightCanvas);
+        rightCtx = rightCanvas.getContext('2d');
+
+        // Clone #world (floating panels/UI) for the right eye
+        const worldEl = document.getElementById('world');
+        if (worldEl) {
+          rightWorldClone = worldEl.cloneNode(true);
+          rightWorldClone.id = 'world-right';
+          rightWorldClone.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;z-index:2;';
+          rightEyeWrap.appendChild(rightWorldClone);
+        }
+
+        function renderRightEye() {
+          if (!vrOn) return;
+          const w = Math.floor(window.innerWidth / 2);
+          const h = window.innerHeight;
+          if (rightCanvas.width !== w || rightCanvas.height !== h) {
+            rightCanvas.width = w;
+            rightCanvas.height = h;
+          }
+          rightCtx.clearRect(0, 0, w, h);
+
+          // Draw camera/env, 3D scene, effects, and hands in layer order
+          ['cam', 'env', 'gl', 'fx', 'hands'].forEach(id => {
+            const src = document.getElementById(id);
+            if (src && getComputedStyle(src).display !== 'none') {
+              try { rightCtx.drawImage(src, 0, 0, w, h); } catch (e) {}
+            }
+          });
+
+          // Sync floating panel transforms & content to right eye
+          if (worldEl && rightWorldClone) {
+            rightWorldClone.innerHTML = worldEl.innerHTML;
+          }
+
+          loopId = requestAnimationFrame(renderRightEye);
+        }
+        renderRightEye();
+      } else {
+        btn.textContent = 'Monster VR Split';
+        cancelAnimationFrame(loopId);
+        if (rightEyeWrap) rightEyeWrap.remove();
+        layerIds.forEach(id => {
+          const el = document.getElementById(id);
+          if (el) {
+            el.style.width = '100%';
+            el.style.left = '0';
+          }
+        });
+      }
+    });
+  })();
+   
+</script>
 </body>
 </html>
