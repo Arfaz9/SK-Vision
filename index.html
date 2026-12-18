@@ -1108,14 +1108,12 @@ $('#go').addEventListener('click', async () => {
         rightEyeWrap.appendChild(rightCanvas);
         rightCtx = rightCanvas.getContext('2d');
 
-        // Clone #world ONCE so YouTube & Markets iframes actually load and play
+        // Clone #world once so iframes (YouTube/Markets) stay alive and playing
         const worldEl = document.getElementById('world');
         if (worldEl) {
           rightWorldClone = worldEl.cloneNode(true);
           rightWorldClone.id = 'world-right';
           rightWorldClone.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;z-index:2;';
-          rightWorldClone.style.perspective = getComputedStyle(worldEl).perspective;
-          rightWorldClone.style.perspectiveOrigin = getComputedStyle(worldEl).perspectiveOrigin;
           rightEyeWrap.appendChild(rightWorldClone);
         }
 
@@ -1129,7 +1127,7 @@ $('#go').addEventListener('click', async () => {
           }
           rightCtx.clearRect(0, 0, w, h);
 
-          // Mirror camera, 3D WebGL, effects, and hand skeleton
+          // 1. Mirror live camera, WebGL 3D scene, effects, and hand skeleton
           ['cam', 'env', 'gl', 'fx', 'hands'].forEach(id => {
             const src = document.getElementById(id);
             if (src && getComputedStyle(src).display !== 'none') {
@@ -1137,20 +1135,28 @@ $('#go').addEventListener('click', async () => {
             }
           });
 
-          // Sync 3D positions & transforms of panels WITHOUT reloading iframes
+          // 2. Deep-sync EVERY nested element inside #world so head tracking & panel drags move identically
           if (worldEl && rightWorldClone) {
-            const srcChildren = worldEl.children;
-            const dstChildren = rightWorldClone.children;
+            // Match perspective on #world itself
+            rightWorldClone.style.perspective = worldEl.style.perspective || getComputedStyle(worldEl).perspective;
+            rightWorldClone.style.perspectiveOrigin = worldEl.style.perspectiveOrigin || getComputedStyle(worldEl).perspectiveOrigin;
 
-            // Rebuild clone only if a new window/panel was opened or closed
-            if (srcChildren.length !== dstChildren.length) {
+            const srcAll = worldEl.querySelectorAll('*');
+            const dstAll = rightWorldClone.querySelectorAll('*');
+
+            if (srcAll.length !== dstAll.length) {
+              // Only rebuild if a panel was added or removed
               rightWorldClone.innerHTML = worldEl.innerHTML;
             } else {
-              for (let i = 0; i < srcChildren.length; i++) {
-                dstChildren[i].style.transform = srcChildren[i].style.transform;
-                dstChildren[i].style.display = srcChildren[i].style.display;
-                dstChildren[i].style.opacity = srcChildren[i].style.opacity;
-                dstChildren[i].className = srcChildren[i].className;
+              for (let i = 0; i < srcAll.length; i++) {
+                const s = srcAll[i];
+                const d = dstAll[i];
+                if (s.style.transform !== d.style.transform) d.style.transform = s.style.transform;
+                if (s.style.display !== d.style.display) d.style.display = s.style.display;
+                if (s.style.opacity !== d.style.opacity) d.style.opacity = s.style.opacity;
+                if (s.style.width !== d.style.width) d.style.width = s.style.width;
+                if (s.style.height !== d.style.height) d.style.height = s.style.height;
+                if (s.className !== d.className) d.className = s.className;
               }
             }
           }
@@ -1173,5 +1179,6 @@ $('#go').addEventListener('click', async () => {
     });
   })();
 </script>
+
 </body>
 </html>
