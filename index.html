@@ -1079,6 +1079,7 @@ $('#go').addEventListener('click', async () => {
     const btn = document.getElementById('vr-split-btn');
     let vrOn = false;
     let rightEyeWrap, rightCanvas, rightCtx, rightWorldClone, loopId;
+    const savedTransforms = {};
 
     btn.addEventListener('click', () => {
       vrOn = !vrOn;
@@ -1087,81 +1088,80 @@ $('#go').addEventListener('click', async () => {
       if (vrOn) {
         btn.textContent = 'Exit VR';
 
-        // Fit left eye cleanly into left 50%
+        // Scale full 100vw layers to 50% on the left so hand-to-tab coordinates stay 100% accurate
         layerIds.forEach(id => {
           const el = document.getElementById(id);
           if (el) {
-            el.style.width = '50vw';
+            savedTransforms[id] = el.style.transform || '';
+            el.style.width = '100vw';
+            el.style.height = '100vh';
             el.style.left = '0';
+            el.style.top = '0';
+            el.style.transformOrigin = '0 50%';
+            el.style.transform = (savedTransforms[id] + ' scale(0.5)').trim();
           }
         });
 
-        // Create right-eye container (50vw to 100vw)
+        // Create matching 100vw container scaled to 50% on the right half (50vw to 100vw)
         rightEyeWrap = document.createElement('div');
         rightEyeWrap.id = 'vr-right-eye';
-        rightEyeWrap.style.cssText = 'position:fixed;top:0;left:50vw;width:50vw;height:100vh;overflow:hidden;pointer-events:none;z-index:10;';
+        rightEyeWrap.style.cssText = 'position:fixed;top:0;left:50vw;width:100vw;height:100vh;transform-origin:0 50%;transform:scale(0.5);overflow:hidden;pointer-events:none;z-index:10;';
         document.body.appendChild(rightEyeWrap);
 
-        // Composite canvas for camera + WebGL + hand tracking
+        // Lightweight buffer canvas for camera + WebGL + hand tracking
         rightCanvas = document.createElement('canvas');
+        rightCanvas.width = 640;
+        rightCanvas.height = 360;
         rightCanvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:1;';
         rightEyeWrap.appendChild(rightCanvas);
-        rightCtx = rightCanvas.getContext('2d');
+        rightCtx = rightCanvas.getContext('2d', { alpha: false });
 
-        // Clone #world once so iframes (YouTube/Markets) stay alive and playing
+        // Clone #world once for the right eye
         const worldEl = document.getElementById('world');
         if (worldEl) {
           rightWorldClone = worldEl.cloneNode(true);
           rightWorldClone.id = 'world-right';
           rightWorldClone.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;z-index:2;';
+          rightWorldClone.style.perspective = getComputedStyle(worldEl).perspective;
+          rightWorldClone.style.perspectiveOrigin = getComputedStyle(worldEl).perspectiveOrigin;
           rightEyeWrap.appendChild(rightWorldClone);
         }
 
+        let frameSkip = 0;
         function renderRightEye() {
           if (!vrOn) return;
-          const w = Math.floor(window.innerWidth / 2);
-          const h = window.innerHeight;
-          if (rightCanvas.width !== w || rightCanvas.height !== h) {
-            rightCanvas.width = w;
-            rightCanvas.height = h;
+          loopId = requestAnimationFrame(renderRightEye);
+
+          // Draw canvases every 2nd frame to keep hand tracking fast and responsive
+          frameSkip = (frameSkip + 1) % 2;
+          if (frameSkip === 0) {
+            rightCtx.fillStyle = '#000';
+            rightCtx.fillRect(0, 0, 640, 360);
+            ['cam', 'gl', 'fx', 'hands'].forEach(id => {
+              const src = document.getElementById(id);
+              if (src && getComputedStyle(src).display !== 'none') {
+                try { rightCtx.drawImage(src, 0, 0, 640, 360); } catch (e) {}
+              }
+            });
           }
-          rightCtx.clearRect(0, 0, w, h);
 
-          // 1. Mirror live camera, WebGL 3D scene, effects, and hand skeleton
-          ['cam', 'env', 'gl', 'fx', 'hands'].forEach(id => {
-            const src = document.getElementById(id);
-            if (src && getComputedStyle(src).display !== 'none') {
-              try { rightCtx.drawImage(src, 0, 0, w, h); } catch (e) {}
-            }
-          });
-
-          // 2. Deep-sync EVERY nested element inside #world so head tracking & panel drags move identically
+          // Fast sync: ONLY update direct wrapper divs and .panel elements (no heavy DOM scan)
           if (worldEl && rightWorldClone) {
-            // Match perspective on #world itself
-            rightWorldClone.style.perspective = worldEl.style.perspective || getComputedStyle(worldEl).perspective;
-            rightWorldClone.style.perspectiveOrigin = worldEl.style.perspectiveOrigin || getComputedStyle(worldEl).perspectiveOrigin;
-
-            const srcAll = worldEl.querySelectorAll('*');
-            const dstAll = rightWorldClone.querySelectorAll('*');
-
-            if (srcAll.length !== dstAll.length) {
-              // Only rebuild if a panel was added or removed
+            const srcPanels = worldEl.querySelectorAll(':scope > div, .panel');
+            const dstPanels = rightWorldClone.querySelectorAll(':scope > div, .panel');
+            if (srcPanels.length !== dstPanels.length) {
               rightWorldClone.innerHTML = worldEl.innerHTML;
             } else {
-              for (let i = 0; i < srcAll.length; i++) {
-                const s = srcAll[i];
-                const d = dstAll[i];
-                if (s.style.transform !== d.style.transform) d.style.transform = s.style.transform;
-                if (s.style.display !== d.style.display) d.style.display = s.style.display;
-                if (s.style.opacity !== d.style.opacity) d.style.opacity = s.style.opacity;
-                if (s.style.width !== d.style.width) d.style.width = s.style.width;
-                if (s.style.height !== d.style.height) d.style.height = s.style.height;
-                if (s.className !== d.className) d.className = s.className;
+              for (let i = 0; i < srcPanels.length; i++) {
+                if (dstPanels[i].style.transform !== srcPanels[i].style.transform) {
+                  dstPanels[i].style.transform = srcPanels[i].style.transform;
+                }
+                if (dstPanels[i].style.display !== srcPanels[i].style.display) {
+                  dstPanels[i].style.display = srcPanels[i].style.display;
+                }
               }
             }
           }
-
-          loopId = requestAnimationFrame(renderRightEye);
         }
         renderRightEye();
       } else {
@@ -1171,8 +1171,8 @@ $('#go').addEventListener('click', async () => {
         layerIds.forEach(id => {
           const el = document.getElementById(id);
           if (el) {
-            el.style.width = '100%';
-            el.style.left = '0';
+            el.style.transform = savedTransforms[id] || '';
+            el.style.transformOrigin = '';
           }
         });
       }
