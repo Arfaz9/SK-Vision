@@ -1069,7 +1069,8 @@ $('#go').addEventListener('click', async () => {
 });
 }
 </script>
-   <button id="vr-split-btn" style="position:fixed;bottom:14px;right:14px;z-index:999999;padding:8px 14px;background:#5ee0ff;color:#000;border:none;border-radius:8px;font-weight:bold;font-size:13px;">
+   
+<button id="vr-split-btn" style="position:fixed;bottom:14px;right:14px;z-index:999999;padding:8px 14px;background:#5ee0ff;color:#000;border:none;border-radius:8px;font-weight:bold;font-size:13px;">
   Monster VR Split
 </button>
 
@@ -1086,7 +1087,7 @@ $('#go').addEventListener('click', async () => {
       if (vrOn) {
         btn.textContent = 'Exit VR';
 
-        // Shrink all main layers to the left eye (50% width)
+        // Fit left eye cleanly into left 50%
         layerIds.forEach(id => {
           const el = document.getElementById(id);
           if (el) {
@@ -1107,12 +1108,14 @@ $('#go').addEventListener('click', async () => {
         rightEyeWrap.appendChild(rightCanvas);
         rightCtx = rightCanvas.getContext('2d');
 
-        // Clone #world (floating panels/UI) for the right eye
+        // Clone #world ONCE so YouTube & Markets iframes actually load and play
         const worldEl = document.getElementById('world');
         if (worldEl) {
           rightWorldClone = worldEl.cloneNode(true);
           rightWorldClone.id = 'world-right';
           rightWorldClone.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;z-index:2;';
+          rightWorldClone.style.perspective = getComputedStyle(worldEl).perspective;
+          rightWorldClone.style.perspectiveOrigin = getComputedStyle(worldEl).perspectiveOrigin;
           rightEyeWrap.appendChild(rightWorldClone);
         }
 
@@ -1126,7 +1129,7 @@ $('#go').addEventListener('click', async () => {
           }
           rightCtx.clearRect(0, 0, w, h);
 
-          // Draw camera/env, 3D scene, effects, and hands in layer order
+          // Mirror camera, 3D WebGL, effects, and hand skeleton
           ['cam', 'env', 'gl', 'fx', 'hands'].forEach(id => {
             const src = document.getElementById(id);
             if (src && getComputedStyle(src).display !== 'none') {
@@ -1134,9 +1137,22 @@ $('#go').addEventListener('click', async () => {
             }
           });
 
-          // Sync floating panel transforms & content to right eye
+          // Sync 3D positions & transforms of panels WITHOUT reloading iframes
           if (worldEl && rightWorldClone) {
-            rightWorldClone.innerHTML = worldEl.innerHTML;
+            const srcChildren = worldEl.children;
+            const dstChildren = rightWorldClone.children;
+
+            // Rebuild clone only if a new window/panel was opened or closed
+            if (srcChildren.length !== dstChildren.length) {
+              rightWorldClone.innerHTML = worldEl.innerHTML;
+            } else {
+              for (let i = 0; i < srcChildren.length; i++) {
+                dstChildren[i].style.transform = srcChildren[i].style.transform;
+                dstChildren[i].style.display = srcChildren[i].style.display;
+                dstChildren[i].style.opacity = srcChildren[i].style.opacity;
+                dstChildren[i].className = srcChildren[i].className;
+              }
+            }
           }
 
           loopId = requestAnimationFrame(renderRightEye);
@@ -1156,7 +1172,6 @@ $('#go').addEventListener('click', async () => {
       }
     });
   })();
-   
 </script>
 </body>
 </html>
