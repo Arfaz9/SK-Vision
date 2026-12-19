@@ -1081,15 +1081,11 @@ $('#go').addEventListener('click', async () => {
     let rightEyeWrap, rightCanvas, rightCtx, rightDomMirror, loopId;
     const savedStyles = new Map();
 
-    // Grab ALL direct child elements of <body> (including hidden dial overlays) except canvases, scripts, and our VR wrapper
+    // Grab EVERY direct child <div>/<section> of <body> (including #world AND the HUD/circular dial container)
     function getAllBodyLayers() {
       return Array.from(document.body.children).filter(el => {
         if (el.id === 'vr-split-btn' || el.id === 'vr-right-eye') return false;
-        if (['SCRIPT', 'STYLE', 'CANVAS', 'VIDEO'].includes(el.tagName)) return false;
-        // Skip only the top status bar & bottom-left camera/mic icon buttons
-        const text = (el.textContent || '').trim();
-        if (text.includes('fps') || text.includes('Show your hand')) return false;
-        if (el.tagName === 'BUTTON') return false;
+        if (['SCRIPT', 'STYLE', 'CANVAS', 'VIDEO', 'BUTTON'].includes(el.tagName)) return false;
         return true;
       });
     }
@@ -1102,7 +1098,7 @@ $('#go').addEventListener('click', async () => {
       if (vrOn) {
         btn.textContent = 'Exit VR';
 
-        // Scale all left-eye canvases and ALL UI layers (including #world & hidden dial overlay) to left 50%
+        // Scale all left-eye canvases and ALL UI layers (including #world & the circular dial) to left 50%
         [...canvasIds.map(id => document.getElementById(id)).filter(Boolean), ...uiLayers].forEach(el => {
           savedStyles.set(el, el.style.cssText);
           el.style.width = '100vw';
@@ -1127,7 +1123,7 @@ $('#go').addEventListener('click', async () => {
         rightEyeWrap.appendChild(rightCanvas);
         rightCtx = rightCanvas.getContext('2d', { alpha: false });
 
-        // Container that holds cloned #world + cloned circular dial
+        // Container that holds cloned #world + cloned HUD/circular dial
         rightDomMirror = document.createElement('div');
         rightDomMirror.style.cssText = 'position:absolute;inset:0;width:100vw;height:100vh;z-index:5;pointer-events:none;';
         rightEyeWrap.appendChild(rightDomMirror);
@@ -1163,7 +1159,7 @@ $('#go').addEventListener('click', async () => {
             rightCtx.globalAlpha = 1;
           }
 
-          // 2. Sync both #world AND the circular launcher dial to the right eye
+          // 2. Sync BOTH #world AND the circular dial overlay to the right eye
           for (let k = 0; k < clones.length; k++) {
             const { src, dst } = clones[k];
             const sStyle = getComputedStyle(src);
