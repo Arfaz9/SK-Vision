@@ -1078,8 +1078,37 @@ $('#go').addEventListener('click', async () => {
   (function() {
     const btn = document.getElementById('vr-split-btn');
     let vrOn = false;
-    let rightEyeWrap, rightCanvas, rightCtx, rightDomMirror, loopId;
+    let rightEyeWrap, rightCanvas, rightCtx, rightDomWrap, loopId;
     const savedStyles = new Map();
+    const mirroredPairs = [];
+
+    function isSkippableHud(el) {
+      if (!el || el.id === 'vr-split-btn' || el.id === 'vr-right-eye') return true;
+      if (['SCRIPT', 'STYLE', 'BUTTON', 'VIDEO', 'CANVAS'].includes(el.tagName)) return true;
+      // Skip only the top-left status pill ("Hands: R · 52 fps") and bottom-left camera/mic icon bar
+      const txt = (el.textContent || '').trim();
+      if (txt.startsWith('Hands:') || txt.startsWith('Show your hand')) return true;
+      if (el.querySelectorAll('button').length > 0 && el.children.length <= 3 && !el.querySelector('iframe') && el.id !== 'world') return true;
+      return false;
+    }
+
+    function registerLayer(el) {
+      if (!vrOn || savedStyles.has(el) || isSkippableHud(el)) return;
+      savedStyles.set(el, el.style.cssText);
+      el.style.width = '100vw';
+      el.style.height = '100vh';
+      el.style.left = '0';
+      el.style.top = '0';
+      el.style.transformOrigin = '0 0';
+      el.style.transform = 'scale(0.5, 1)';
+
+      const clone = el.cloneNode(true);
+      if (clone.id) clone.id = clone.id + '-right';
+      clone.style.cssText = 'position:absolute;top:0;left:0;width:100vw;height:100vh;pointer-events:none;transform-style:preserve-3d;';
+      clone.style.zIndex = el.id === 'world' ? '5' : '30'; // Put circular dial above #world just like left eye
+      rightDomWrap.appendChild(clone);
+      mirroredPairs.push({ src: el, dst: clone });
+    }
 
     btn.addEventListener('click', () => {
       vrOn = !vrOn;
@@ -1087,14 +1116,8 @@ $('#go').addEventListener('click', async () => {
       if (vrOn) {
         btn.textContent = 'Exit VR';
 
-        // 1. Scale EVERY <video>, <canvas>, and full-screen container (excluding HUD & our right eye) to left 50%
-        const allLeftTargets = Array.from(document.body.children).filter(el => {
-          if (el.id === 'vr-split-btn' || el.id === 'vr-right-eye') return false;
-          if (['SCRIPT', 'STYLE', 'BUTTON'].includes(el.tagName)) return false;
-          return true;
-        });
-
-        allLeftTargets.forEach(el => {
+        // 1. Scale all <video> and <canvas> layers to left 50%
+        document.querySelectorAll('body > video, body > canvas').forEach(el => {
           savedStyles.set(el, el.style.cssText);
           el.style.width = '100vw';
           el.style.height = '100vh';
@@ -1110,46 +1133,49 @@ $('#go').addEventListener('click', async () => {
         rightEyeWrap.style.cssText = 'position:fixed;top:0;left:50vw;width:100vw;height:100vh;transform-origin:0 0;transform:scale(0.5, 1);overflow:hidden;pointer-events:none;z-index:10;background:#000;';
         document.body.appendChild(rightEyeWrap);
 
-        // 3. Composite canvas that mirrors ALL canvases on the page (including the circular dial canvas!)
+        // 3. Canvas layer for camera, stars, Saturn, and hand skeleton
         rightCanvas = document.createElement('canvas');
         rightCanvas.width = 640;
         rightCanvas.height = 360;
-        rightCanvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:20;';
+        rightCanvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:1;';
         rightEyeWrap.appendChild(rightCanvas);
-        rightCtx = rightCanvas.getContext('2d');
+        rightCtx = rightCanvas.getContext('2d', { alpha: false });
 
-        // 4. Mirror #world (floating YouTube, Markets, Weather, Keyboard)
-        const worldEl = document.getElementById('world');
-        let worldClone = null;
-        if (worldEl) {
-          worldClone = worldEl.cloneNode(true);
-          worldClone.id = 'world-right';
-          worldClone.style.cssText = 'position:absolute;top:0;left:0;width:100vw;height:100vh;z-index:5;pointer-events:none;transform-style:preserve-3d;';
-          rightEyeWrap.appendChild(worldClone);
-        }
+        // 4. DOM layer for #world AND the circular app dial
+        rightDomWrap = document.createElement('div');
+        rightDomWrap.style.cssText = 'position:absolute;inset:0;width:100vw;height:100vh;z-index:5;pointer-events:none;';
+        rightEyeWrap.appendChild(rightDomWrap);
+
+        // Register all existing layers (including #world and the circular dial)
+        Array.from(document.body.children).forEach(registerLayer);
 
         let frameSkip = 0;
         function renderRightEye() {
           if (!vrOn) return;
           loopId = requestAnimationFrame(renderRightEye);
 
-          // Keep left-eye canvases & containers locked at scale(0.5, 1) even if SK-Vision resets their transform
-          for (let i = 0; i < allLeftTargets.length; i++) {
-            const el = allLeftTargets[i];
-            if (el.id !== 'world' && el.style.transform !== 'scale(0.5, 1)') {
+          // Catch any dynamically injected dial container if SK-Vision creates it on palm open
+          const bodyKids = document.body.children;
+          for (let b = 0; b < bodyKids.length; b++) {
+            if (!savedStyles.has(bodyKids[b])) registerLayer(bodyKids[b]);
+          }
+
+          // Keep left layers locked at scale(0.5, 1)
+          savedStyles.forEach((_, el) => {
+            if (el.style.transform !== 'scale(0.5, 1)') {
               el.style.transformOrigin = '0 0';
               el.style.transform = 'scale(0.5, 1)';
             }
-          }
+          });
 
-          // Mirror ALL <video> and <canvas> elements in DOM order (catches camera, 3D stars, hands, AND circular dial!)
+          // Mirror canvases every 2nd frame
           frameSkip = (frameSkip + 1) % 2;
           if (frameSkip === 0) {
-            rightCtx.clearRect(0, 0, 640, 360);
-            const mediaNodes = document.querySelectorAll('video, canvas');
+            rightCtx.fillStyle = '#000';
+            rightCtx.fillRect(0, 0, 640, 360);
+            const mediaNodes = document.querySelectorAll('body > video, body > canvas');
             for (let i = 0; i < mediaNodes.length; i++) {
               const src = mediaNodes[i];
-              if (src === rightCanvas || rightEyeWrap.contains(src)) continue;
               const st = getComputedStyle(src);
               const op = parseFloat(st.opacity);
               if (st.display !== 'none' && st.visibility !== 'hidden' && op > 0.05) {
@@ -1160,17 +1186,21 @@ $('#go').addEventListener('click', async () => {
             rightCtx.globalAlpha = 1;
           }
 
-          // Sync #world floating windows to the right eye
-          if (worldEl && worldClone) {
-            const wStyle = getComputedStyle(worldEl);
-            worldClone.style.perspective = wStyle.perspective;
-            worldClone.style.perspectiveOrigin = wStyle.perspectiveOrigin;
+          // Sync #world AND the circular launcher dial to the right eye
+          for (let k = 0; k < mirroredPairs.length; k++) {
+            const { src, dst } = mirroredPairs[k];
+            const sStyle = getComputedStyle(src);
+            dst.style.display = sStyle.display;
+            dst.style.opacity = sStyle.opacity;
+            dst.style.visibility = sStyle.visibility;
+            dst.style.perspective = sStyle.perspective;
+            dst.style.perspectiveOrigin = sStyle.perspectiveOrigin;
 
-            const srcAll = worldEl.querySelectorAll('*');
-            const dstAll = worldClone.querySelectorAll('*');
+            const srcAll = src.querySelectorAll('*');
+            const dstAll = dst.querySelectorAll('*');
 
             if (srcAll.length !== dstAll.length) {
-              worldClone.innerHTML = worldEl.innerHTML;
+              dst.innerHTML = src.innerHTML;
             } else {
               for (let i = 0; i < srcAll.length; i++) {
                 const s = srcAll[i];
@@ -1193,6 +1223,7 @@ $('#go').addEventListener('click', async () => {
         if (rightEyeWrap) rightEyeWrap.remove();
         savedStyles.forEach((css, el) => { el.style.cssText = css; });
         savedStyles.clear();
+        mirroredPairs.length = 0;
       }
     });
   })();
