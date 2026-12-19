@@ -1078,7 +1078,7 @@ $('#go').addEventListener('click', async () => {
   (function() {
     const btn = document.getElementById('vr-split-btn');
     let vrOn = false;
-    let rightEyeWrap, rightCanvas, rightCtx, rightWorldClone, loopId, worldObserver;
+    let rightEyeWrap, rightCanvas, rightCtx, rightWorldClone, loopId;
     const savedTransforms = {};
 
     btn.addEventListener('click', () => {
@@ -1116,46 +1116,13 @@ $('#go').addEventListener('click', async () => {
         rightEyeWrap.appendChild(rightCanvas);
         rightCtx = rightCanvas.getContext('2d', { alpha: false });
 
-        // Clone #world for the right eye
+        // Clone #world for the right eye and RESET its outer transform so it isn't double-scaled!
         const worldEl = document.getElementById('world');
         if (worldEl) {
           rightWorldClone = worldEl.cloneNode(true);
           rightWorldClone.id = 'world-right';
-          rightWorldClone.style.cssText = worldEl.style.cssText;
-          rightWorldClone.style.left = '0';
-          rightWorldClone.style.zIndex = '2';
+          rightWorldClone.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;z-index:2;pointer-events:none;';
           rightEyeWrap.appendChild(rightWorldClone);
-
-          // Mirror every style/class/attribute change inside #world automatically
-          worldObserver = new MutationObserver(() => {
-            if (!vrOn || !worldEl || !rightWorldClone) return;
-            rightWorldClone.setAttribute('style', worldEl.getAttribute('style') || '');
-            rightWorldClone.style.left = '0';
-            rightWorldClone.style.transform = '';
-
-            const srcAll = worldEl.querySelectorAll('*');
-            const dstAll = rightWorldClone.querySelectorAll('*');
-            if (srcAll.length !== dstAll.length) {
-              rightWorldClone.innerHTML = worldEl.innerHTML;
-              return;
-            }
-            for (let i = 0; i < srcAll.length; i++) {
-              const s = srcAll[i];
-              const d = dstAll[i];
-              if (s.tagName === 'IFRAME') continue; // Never reload YouTube iframe
-              const sStyle = s.getAttribute('style');
-              if (d.getAttribute('style') !== sStyle) {
-                if (sStyle === null) d.removeAttribute('style');
-                else d.setAttribute('style', sStyle);
-              }
-              const sClass = s.getAttribute('class');
-              if (d.getAttribute('class') !== sClass) {
-                if (sClass === null) d.removeAttribute('class');
-                else d.setAttribute('class', sClass);
-              }
-            }
-          });
-          worldObserver.observe(worldEl, { attributes: true, subtree: true, childList: true });
         }
 
         let frameSkip = 0;
@@ -1163,12 +1130,11 @@ $('#go').addEventListener('click', async () => {
           if (!vrOn) return;
           loopId = requestAnimationFrame(renderRightEye);
 
+          // 1. Mirror canvases every 2nd frame (keeps Saturn, stars, camera & hands 100% matched at 40+ fps)
           frameSkip = (frameSkip + 1) % 2;
           if (frameSkip === 0) {
             rightCtx.fillStyle = '#000';
             rightCtx.fillRect(0, 0, 640, 360);
-
-            // Respect opacity & display so Starry VR mode (#env) and Camera Passthrough (#cam) match!
             ['cam', 'env', 'gl', 'fx', 'hands'].forEach(id => {
               const src = document.getElementById(id);
               if (!src) return;
@@ -1181,12 +1147,33 @@ $('#go').addEventListener('click', async () => {
             });
             rightCtx.globalAlpha = 1;
           }
+
+          // 2. Sync #world's perspective + every child's transform WITHOUT touching #world-right's outer scale
+          if (worldEl && rightWorldClone) {
+            const wStyle = getComputedStyle(worldEl);
+            rightWorldClone.style.perspective = wStyle.perspective;
+            rightWorldClone.style.perspectiveOrigin = wStyle.perspectiveOrigin;
+
+            const srcChildren = worldEl.querySelectorAll('div, section, article, iframe');
+            const dstChildren = rightWorldClone.querySelectorAll('div, section, article, iframe');
+
+            if (srcChildren.length !== dstChildren.length) {
+              rightWorldClone.innerHTML = worldEl.innerHTML;
+            } else {
+              for (let i = 0; i < srcChildren.length; i++) {
+                const s = srcChildren[i];
+                const d = dstChildren[i];
+                if (d.style.transform !== s.style.transform) d.style.transform = s.style.transform;
+                if (d.style.display !== s.style.display) d.style.display = s.style.display;
+                if (d.style.opacity !== s.style.opacity) d.style.opacity = s.style.opacity;
+              }
+            }
+          }
         }
         renderRightEye();
       } else {
         btn.textContent = 'Monster VR Split';
         cancelAnimationFrame(loopId);
-        if (worldObserver) worldObserver.disconnect();
         if (rightEyeWrap) rightEyeWrap.remove();
         layerIds.forEach(id => {
           const el = document.getElementById(id);
