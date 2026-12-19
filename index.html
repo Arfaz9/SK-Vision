@@ -1116,12 +1116,12 @@ $('#go').addEventListener('click', async () => {
         rightEyeWrap.appendChild(rightCanvas);
         rightCtx = rightCanvas.getContext('2d', { alpha: false });
 
-        // Clone #world for the right eye and RESET its outer transform so it isn't double-scaled!
+        // Clone #world using position:absolute (fixes Safari 3D clipping inside transformed containers)
         const worldEl = document.getElementById('world');
         if (worldEl) {
           rightWorldClone = worldEl.cloneNode(true);
           rightWorldClone.id = 'world-right';
-          rightWorldClone.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;z-index:2;pointer-events:none;';
+          rightWorldClone.style.cssText = 'position:absolute;top:0;left:0;width:100vw;height:100vh;z-index:5;pointer-events:none;transform-style:preserve-3d;';
           rightEyeWrap.appendChild(rightWorldClone);
         }
 
@@ -1130,7 +1130,7 @@ $('#go').addEventListener('click', async () => {
           if (!vrOn) return;
           loopId = requestAnimationFrame(renderRightEye);
 
-          // 1. Mirror canvases every 2nd frame (keeps Saturn, stars, camera & hands 100% matched at 40+ fps)
+          // 1. Mirror canvases every 2nd frame
           frameSkip = (frameSkip + 1) % 2;
           if (frameSkip === 0) {
             rightCtx.fillStyle = '#000';
@@ -1148,14 +1148,14 @@ $('#go').addEventListener('click', async () => {
             rightCtx.globalAlpha = 1;
           }
 
-          // 2. Sync #world's perspective + every child's transform WITHOUT touching #world-right's outer scale
+          // 2. Sync #world perspective + every child's 3D transform & CSS custom properties
           if (worldEl && rightWorldClone) {
             const wStyle = getComputedStyle(worldEl);
             rightWorldClone.style.perspective = wStyle.perspective;
             rightWorldClone.style.perspectiveOrigin = wStyle.perspectiveOrigin;
 
-            const srcChildren = worldEl.querySelectorAll('div, section, article, iframe');
-            const dstChildren = rightWorldClone.querySelectorAll('div, section, article, iframe');
+            const srcChildren = worldEl.querySelectorAll('*');
+            const dstChildren = rightWorldClone.querySelectorAll('*');
 
             if (srcChildren.length !== dstChildren.length) {
               rightWorldClone.innerHTML = worldEl.innerHTML;
@@ -1163,9 +1163,12 @@ $('#go').addEventListener('click', async () => {
               for (let i = 0; i < srcChildren.length; i++) {
                 const s = srcChildren[i];
                 const d = dstChildren[i];
+                if (s.tagName === 'IFRAME' || s.namespaceURI === 'http://w3.org') continue;
                 if (d.style.transform !== s.style.transform) d.style.transform = s.style.transform;
                 if (d.style.display !== s.style.display) d.style.display = s.style.display;
                 if (d.style.opacity !== s.style.opacity) d.style.opacity = s.style.opacity;
+                if (d.style.left !== s.style.left) d.style.left = s.style.left;
+                if (d.style.top !== s.style.top) d.style.top = s.style.top;
               }
             }
           }
@@ -1186,6 +1189,5 @@ $('#go').addEventListener('click', async () => {
     });
   })();
 </script>
-
 </body>
 </html>
