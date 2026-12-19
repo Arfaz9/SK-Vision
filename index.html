@@ -1081,14 +1081,15 @@ $('#go').addEventListener('click', async () => {
     let rightEyeWrap, rightCanvas, rightCtx, rightDomMirror, loopId;
     const savedStyles = new Map();
 
-    // Helper: finds all top-level UI layers (like #world and the circular dial) excluding canvases & HUD buttons
-    function getUiLayers() {
+    // Grab ALL direct child elements of <body> (including hidden dial overlays) except canvases, scripts, and our VR wrapper
+    function getAllBodyLayers() {
       return Array.from(document.body.children).filter(el => {
         if (el.id === 'vr-split-btn' || el.id === 'vr-right-eye') return false;
         if (['SCRIPT', 'STYLE', 'CANVAS', 'VIDEO'].includes(el.tagName)) return false;
-        // Skip small corner HUD buttons/pills (top status bar & bottom-left camera/mic icons)
-        const r = el.getBoundingClientRect();
-        if (r.width > 0 && r.width < window.innerWidth * 0.45 && r.height < window.innerHeight * 0.45) return false;
+        // Skip only the top status bar & bottom-left camera/mic icon buttons
+        const text = (el.textContent || '').trim();
+        if (text.includes('fps') || text.includes('Show your hand')) return false;
+        if (el.tagName === 'BUTTON') return false;
         return true;
       });
     }
@@ -1096,12 +1097,12 @@ $('#go').addEventListener('click', async () => {
     btn.addEventListener('click', () => {
       vrOn = !vrOn;
       const canvasIds = ['cam', 'env', 'gl', 'fx', 'hands'];
-      const uiLayers = getUiLayers();
+      const uiLayers = getAllBodyLayers();
 
       if (vrOn) {
         btn.textContent = 'Exit VR';
 
-        // Scale all left-eye canvases and UI layers (including #world & the circular dial) to left 50%
+        // Scale all left-eye canvases and ALL UI layers (including #world & hidden dial overlay) to left 50%
         [...canvasIds.map(id => document.getElementById(id)).filter(Boolean), ...uiLayers].forEach(el => {
           savedStyles.set(el, el.style.cssText);
           el.style.width = '100vw';
@@ -1171,6 +1172,7 @@ $('#go').addEventListener('click', async () => {
             dst.style.visibility = sStyle.visibility;
             dst.style.perspective = sStyle.perspective;
             dst.style.perspectiveOrigin = sStyle.perspectiveOrigin;
+            dst.style.zIndex = sStyle.zIndex;
 
             const srcAll = src.querySelectorAll('*');
             const dstAll = dst.querySelectorAll('*');
