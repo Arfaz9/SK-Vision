@@ -1078,37 +1078,47 @@ $('#go').addEventListener('click', async () => {
   (function() {
     const btn = document.getElementById('vr-split-btn');
     let vrOn = false;
-    let rightEyeWrap, rightCanvas, rightCtx, rightWorldClone, loopId;
-    const savedTransforms = {};
+    let rightEyeWrap, rightCanvas, rightCtx, rightDomMirror, loopId;
+    const savedStyles = new Map();
+
+    // Helper: finds all top-level UI layers (like #world and the circular dial) excluding canvases & HUD buttons
+    function getUiLayers() {
+      return Array.from(document.body.children).filter(el => {
+        if (el.id === 'vr-split-btn' || el.id === 'vr-right-eye') return false;
+        if (['SCRIPT', 'STYLE', 'CANVAS', 'VIDEO'].includes(el.tagName)) return false;
+        // Skip small corner HUD buttons/pills (top status bar & bottom-left camera/mic icons)
+        const r = el.getBoundingClientRect();
+        if (r.width > 0 && r.width < window.innerWidth * 0.45 && r.height < window.innerHeight * 0.45) return false;
+        return true;
+      });
+    }
 
     btn.addEventListener('click', () => {
       vrOn = !vrOn;
-      const layerIds = ['cam', 'env', 'gl', 'fx', 'hands', 'world'];
+      const canvasIds = ['cam', 'env', 'gl', 'fx', 'hands'];
+      const uiLayers = getUiLayers();
 
       if (vrOn) {
         btn.textContent = 'Exit VR';
 
-        // Left eye: 50% width, 100% height
-        layerIds.forEach(id => {
-          const el = document.getElementById(id);
-          if (el) {
-            savedTransforms[id] = el.style.transform || '';
-            el.style.width = '100vw';
-            el.style.height = '100vh';
-            el.style.left = '0';
-            el.style.top = '0';
-            el.style.transformOrigin = '0 0';
-            el.style.transform = (savedTransforms[id] + ' scale(0.5, 1)').trim();
-          }
+        // Scale all left-eye canvases and UI layers (including #world & the circular dial) to left 50%
+        [...canvasIds.map(id => document.getElementById(id)).filter(Boolean), ...uiLayers].forEach(el => {
+          savedStyles.set(el, el.style.cssText);
+          el.style.width = '100vw';
+          el.style.height = '100vh';
+          el.style.left = '0';
+          el.style.top = '0';
+          el.style.transformOrigin = '0 0';
+          el.style.transform = (el.style.transform + ' scale(0.5, 1)').trim();
         });
 
-        // Right eye container: 50vw to 100vw
+        // Create right-eye container (50vw to 100vw)
         rightEyeWrap = document.createElement('div');
         rightEyeWrap.id = 'vr-right-eye';
         rightEyeWrap.style.cssText = 'position:fixed;top:0;left:50vw;width:100vw;height:100vh;transform-origin:0 0;transform:scale(0.5, 1);overflow:hidden;pointer-events:none;z-index:10;background:#000;';
         document.body.appendChild(rightEyeWrap);
 
-        // Canvas for camera/starry-env + 3D WebGL + hand tracking
+        // Canvas for camera/starry-env + 3D WebGL + hand skeleton
         rightCanvas = document.createElement('canvas');
         rightCanvas.width = 640;
         rightCanvas.height = 360;
@@ -1116,14 +1126,18 @@ $('#go').addEventListener('click', async () => {
         rightEyeWrap.appendChild(rightCanvas);
         rightCtx = rightCanvas.getContext('2d', { alpha: false });
 
-        // Clone #world using position:absolute (fixes Safari 3D clipping inside transformed containers)
-        const worldEl = document.getElementById('world');
-        if (worldEl) {
-          rightWorldClone = worldEl.cloneNode(true);
-          rightWorldClone.id = 'world-right';
-          rightWorldClone.style.cssText = 'position:absolute;top:0;left:0;width:100vw;height:100vh;z-index:5;pointer-events:none;transform-style:preserve-3d;';
-          rightEyeWrap.appendChild(rightWorldClone);
-        }
+        // Container that holds cloned #world + cloned circular dial
+        rightDomMirror = document.createElement('div');
+        rightDomMirror.style.cssText = 'position:absolute;inset:0;width:100vw;height:100vh;z-index:5;pointer-events:none;';
+        rightEyeWrap.appendChild(rightDomMirror);
+
+        const clones = uiLayers.map(src => {
+          const c = src.cloneNode(true);
+          if (c.id) c.id = c.id + '-right';
+          c.style.cssText = 'position:absolute;top:0;left:0;width:100vw;height:100vh;pointer-events:none;transform-style:preserve-3d;';
+          rightDomMirror.appendChild(c);
+          return { src, dst: c };
+        });
 
         let frameSkip = 0;
         function renderRightEye() {
@@ -1135,7 +1149,7 @@ $('#go').addEventListener('click', async () => {
           if (frameSkip === 0) {
             rightCtx.fillStyle = '#000';
             rightCtx.fillRect(0, 0, 640, 360);
-            ['cam', 'env', 'gl', 'fx', 'hands'].forEach(id => {
+            canvasIds.forEach(id => {
               const src = document.getElementById(id);
               if (!src) return;
               const st = getComputedStyle(src);
@@ -1148,27 +1162,32 @@ $('#go').addEventListener('click', async () => {
             rightCtx.globalAlpha = 1;
           }
 
-          // 2. Sync #world perspective + every child's 3D transform & CSS custom properties
-          if (worldEl && rightWorldClone) {
-            const wStyle = getComputedStyle(worldEl);
-            rightWorldClone.style.perspective = wStyle.perspective;
-            rightWorldClone.style.perspectiveOrigin = wStyle.perspectiveOrigin;
+          // 2. Sync both #world AND the circular launcher dial to the right eye
+          for (let k = 0; k < clones.length; k++) {
+            const { src, dst } = clones[k];
+            const sStyle = getComputedStyle(src);
+            dst.style.display = sStyle.display;
+            dst.style.opacity = sStyle.opacity;
+            dst.style.visibility = sStyle.visibility;
+            dst.style.perspective = sStyle.perspective;
+            dst.style.perspectiveOrigin = sStyle.perspectiveOrigin;
 
-            const srcChildren = worldEl.querySelectorAll('*');
-            const dstChildren = rightWorldClone.querySelectorAll('*');
+            const srcAll = src.querySelectorAll('*');
+            const dstAll = dst.querySelectorAll('*');
 
-            if (srcChildren.length !== dstChildren.length) {
-              rightWorldClone.innerHTML = worldEl.innerHTML;
+            if (srcAll.length !== dstAll.length) {
+              dst.innerHTML = src.innerHTML;
             } else {
-              for (let i = 0; i < srcChildren.length; i++) {
-                const s = srcChildren[i];
-                const d = dstChildren[i];
+              for (let i = 0; i < srcAll.length; i++) {
+                const s = srcAll[i];
+                const d = dstAll[i];
                 if (s.tagName === 'IFRAME' || s.namespaceURI === 'http://w3.org') continue;
                 if (d.style.transform !== s.style.transform) d.style.transform = s.style.transform;
                 if (d.style.display !== s.style.display) d.style.display = s.style.display;
                 if (d.style.opacity !== s.style.opacity) d.style.opacity = s.style.opacity;
                 if (d.style.left !== s.style.left) d.style.left = s.style.left;
                 if (d.style.top !== s.style.top) d.style.top = s.style.top;
+                if (d.className !== s.className) d.className = s.className;
               }
             }
           }
@@ -1178,13 +1197,8 @@ $('#go').addEventListener('click', async () => {
         btn.textContent = 'Monster VR Split';
         cancelAnimationFrame(loopId);
         if (rightEyeWrap) rightEyeWrap.remove();
-        layerIds.forEach(id => {
-          const el = document.getElementById(id);
-          if (el) {
-            el.style.transform = savedTransforms[id] || '';
-            el.style.transformOrigin = '';
-          }
-        });
+        savedStyles.forEach((css, el) => { el.style.cssText = css; });
+        savedStyles.clear();
       }
     });
   })();
