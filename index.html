@@ -1070,25 +1070,49 @@ $('#go').addEventListener('click', async () => {
 }
 </script> 
    
-<button id="vr-split-btn" style="position:fixed;bottom:14px;right:14px;z-index:999999;padding:8px 14px;background:#5ee0ff;color:#000;border:none;border-radius:8px;font-weight:bold;font-size:13px;">
-  Monster VR Split
-</button>
+<div id="vr-controls" style="position:fixed;bottom:14px;right:14px;z-index:999999;display:flex;gap:8px;">
+  <button id="vr-video-btn" style="padding:8px 12px;background:#ff5e7e;color:#fff;border:none;border-radius:8px;font-weight:bold;font-size:13px;">
+    + Video URL
+  </button>
+  <button id="vr-split-btn" style="padding:8px 14px;background:#5ee0ff;color:#000;border:none;border-radius:8px;font-weight:bold;font-size:13px;">
+    Monster VR Split
+  </button>
+</div>
 
 <script>
   (function() {
     const btn = document.getElementById('vr-split-btn');
+    const vidBtn = document.getElementById('vr-video-btn');
     let vrOn = false;
     let rightEyeWrap, rightCanvas, rightCtx, rightDomWrap, loopId;
     const savedStyles = new Map();
     const mirroredPairs = [];
 
+    // 1. Allow loading any direct .mp4 or .m3u8 stream into the active video tab (plays in BOTH eyes!)
+    vidBtn.addEventListener('click', () => {
+      const url = prompt('Paste direct .mp4 or .m3u8 video link:');
+      if (!url) return;
+      const ytFrame = document.querySelector('#world iframe[src*="youtube"], #world iframe');
+      if (!ytFrame) {
+        alert('Open the YouTube/Video window first, then tap + Video URL.');
+        return;
+      }
+      const vid = document.createElement('video');
+      vid.src = url.trim();
+      vid.controls = true;
+      vid.playsInline = true;
+      vid.autoplay = true;
+      vid.style.cssText = 'width:100%;height:100%;object-fit:contain;background:#000;border-radius:12px;';
+      ytFrame.parentNode.replaceChild(vid, ytFrame);
+      vid.play().catch(() => {});
+    });
+
     function isSkippableHud(el) {
-      if (!el || el.id === 'vr-split-btn' || el.id === 'vr-right-eye') return true;
+      if (!el || el.id === 'vr-controls' || el.id === 'vr-right-eye') return true;
       if (['SCRIPT', 'STYLE', 'BUTTON', 'VIDEO', 'CANVAS'].includes(el.tagName)) return true;
-      // Skip only the top-left status pill ("Hands: R · 52 fps") and bottom-left camera/mic icon bar
       const txt = (el.textContent || '').trim();
       if (txt.startsWith('Hands:') || txt.startsWith('Show your hand')) return true;
-      if (el.querySelectorAll('button').length > 0 && el.children.length <= 3 && !el.querySelector('iframe') && el.id !== 'world') return true;
+      if (el.querySelectorAll('button').length > 0 && el.children.length <= 3 && !el.querySelector('iframe, video') && el.id !== 'world') return true;
       return false;
     }
 
@@ -1105,7 +1129,14 @@ $('#go').addEventListener('click', async () => {
       const clone = el.cloneNode(true);
       if (clone.id) clone.id = clone.id + '-right';
       clone.style.cssText = 'position:absolute;top:0;left:0;width:100vw;height:100vh;pointer-events:none;transform-style:preserve-3d;';
-      clone.style.zIndex = el.id === 'world' ? '5' : '30'; // Put circular dial above #world just like left eye
+      clone.style.zIndex = el.id === 'world' ? '5' : '30';
+
+      // Prevent right-eye YouTube iframe from stealing iOS Safari's hardware video decoder
+      clone.querySelectorAll('iframe').forEach(f => {
+        f.removeAttribute('src');
+        f.style.background = '#111';
+      });
+
       rightDomWrap.appendChild(clone);
       mirroredPairs.push({ src: el, dst: clone });
     }
@@ -1116,7 +1147,12 @@ $('#go').addEventListener('click', async () => {
       if (vrOn) {
         btn.textContent = 'Exit VR';
 
-        // 1. Scale all <video> and <canvas> layers to left 50%
+        // Fix iOS Safari 3D iframe black-screen bug on the left eye
+        document.querySelectorAll('#world iframe').forEach(f => {
+          f.style.transform = 'translateZ(0)';
+          f.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture');
+        });
+
         document.querySelectorAll('body > video, body > canvas').forEach(el => {
           savedStyles.set(el, el.style.cssText);
           el.style.width = '100vw';
@@ -1127,13 +1163,11 @@ $('#go').addEventListener('click', async () => {
           el.style.transform = 'scale(0.5, 1)';
         });
 
-        // 2. Right eye container (50vw to 100vw)
         rightEyeWrap = document.createElement('div');
         rightEyeWrap.id = 'vr-right-eye';
         rightEyeWrap.style.cssText = 'position:fixed;top:0;left:50vw;width:100vw;height:100vh;transform-origin:0 0;transform:scale(0.5, 1);overflow:hidden;pointer-events:none;z-index:10;background:#000;';
         document.body.appendChild(rightEyeWrap);
 
-        // 3. Canvas layer for camera, stars, Saturn, and hand skeleton
         rightCanvas = document.createElement('canvas');
         rightCanvas.width = 640;
         rightCanvas.height = 360;
@@ -1141,12 +1175,10 @@ $('#go').addEventListener('click', async () => {
         rightEyeWrap.appendChild(rightCanvas);
         rightCtx = rightCanvas.getContext('2d', { alpha: false });
 
-        // 4. DOM layer for #world AND the circular app dial
         rightDomWrap = document.createElement('div');
         rightDomWrap.style.cssText = 'position:absolute;inset:0;width:100vw;height:100vh;z-index:5;pointer-events:none;';
         rightEyeWrap.appendChild(rightDomWrap);
 
-        // Register all existing layers (including #world and the circular dial)
         Array.from(document.body.children).forEach(registerLayer);
 
         let frameSkip = 0;
@@ -1154,13 +1186,11 @@ $('#go').addEventListener('click', async () => {
           if (!vrOn) return;
           loopId = requestAnimationFrame(renderRightEye);
 
-          // Catch any dynamically injected dial container if SK-Vision creates it on palm open
           const bodyKids = document.body.children;
           for (let b = 0; b < bodyKids.length; b++) {
             if (!savedStyles.has(bodyKids[b])) registerLayer(bodyKids[b]);
           }
 
-          // Keep left layers locked at scale(0.5, 1)
           savedStyles.forEach((_, el) => {
             if (el.style.transform !== 'scale(0.5, 1)') {
               el.style.transformOrigin = '0 0';
@@ -1168,7 +1198,6 @@ $('#go').addEventListener('click', async () => {
             }
           });
 
-          // Mirror canvases every 2nd frame
           frameSkip = (frameSkip + 1) % 2;
           if (frameSkip === 0) {
             rightCtx.fillStyle = '#000';
@@ -1186,7 +1215,6 @@ $('#go').addEventListener('click', async () => {
             rightCtx.globalAlpha = 1;
           }
 
-          // Sync #world AND the circular launcher dial to the right eye
           for (let k = 0; k < mirroredPairs.length; k++) {
             const { src, dst } = mirroredPairs[k];
             const sStyle = getComputedStyle(src);
@@ -1196,16 +1224,35 @@ $('#go').addEventListener('click', async () => {
             dst.style.perspective = sStyle.perspective;
             dst.style.perspectiveOrigin = sStyle.perspectiveOrigin;
 
+            // Sync native <video> frames to a canvas inside the right-eye tab so BOTH eyes play smoothly!
+            const srcVideo = src.querySelector('video');
+            const dstVideo = dst.querySelector('video');
+            if (srcVideo && dstVideo) {
+              let vCanvas = dst.querySelector('canvas.vr-vid-mirror');
+              if (!vCanvas) {
+                vCanvas = document.createElement('canvas');
+                vCanvas.className = 'vr-vid-mirror';
+                vCanvas.style.cssText = dstVideo.style.cssText;
+                dstVideo.parentNode.replaceChild(vCanvas, dstVideo);
+              }
+              if (srcVideo.readyState >= 2) {
+                vCanvas.width = srcVideo.videoWidth || 640;
+                vCanvas.height = srcVideo.videoHeight || 360;
+                try { vCanvas.getContext('2d').drawImage(srcVideo, 0, 0, vCanvas.width, vCanvas.height); } catch (e) {}
+              }
+            }
+
             const srcAll = src.querySelectorAll('*');
             const dstAll = dst.querySelectorAll('*');
 
             if (srcAll.length !== dstAll.length) {
               dst.innerHTML = src.innerHTML;
+              dst.querySelectorAll('iframe').forEach(f => f.removeAttribute('src'));
             } else {
               for (let i = 0; i < srcAll.length; i++) {
                 const s = srcAll[i];
                 const d = dstAll[i];
-                if (s.tagName === 'IFRAME' || s.namespaceURI === 'http://w3.org') continue;
+                if (s.tagName === 'IFRAME' || s.tagName === 'VIDEO' || d.tagName === 'CANVAS' || s.namespaceURI === 'http://w3.org') continue;
                 if (d.style.transform !== s.style.transform) d.style.transform = s.style.transform;
                 if (d.style.display !== s.style.display) d.style.display = s.style.display;
                 if (d.style.opacity !== s.style.opacity) d.style.opacity = s.style.opacity;
