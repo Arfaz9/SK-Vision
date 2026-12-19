@@ -1068,8 +1068,9 @@ $('#go').addEventListener('click', async () => {
   if (!motionOK) toast('Motion is off, so things will not stay put');
 });
 }
-</script>
-   <button id="vr-split-btn" style="position:fixed;bottom:14px;right:14px;z-index:999999;padding:8px 14px;background:#5ee0ff;color:#000;border:none;border-radius:8px;font-weight:bold;font-size:13px;">
+</script> 
+   
+<button id="vr-split-btn" style="position:fixed;bottom:14px;right:14px;z-index:999999;padding:8px 14px;background:#5ee0ff;color:#000;border:none;border-radius:8px;font-weight:bold;font-size:13px;">
   Monster VR Split
 </button>
 
@@ -1077,7 +1078,7 @@ $('#go').addEventListener('click', async () => {
   (function() {
     const btn = document.getElementById('vr-split-btn');
     let vrOn = false;
-    let rightEyeWrap, rightCanvas, rightCtx, rightWorldClone, loopId;
+    let rightEyeWrap, rightCanvas, rightCtx, rightWorldClone, loopId, worldObserver;
     const savedTransforms = {};
 
     btn.addEventListener('click', () => {
@@ -1087,7 +1088,7 @@ $('#go').addEventListener('click', async () => {
       if (vrOn) {
         btn.textContent = 'Exit VR';
 
-        // Fill 50% width and 100% height on the left eye (no black top/bottom bars)
+        // Left eye: 50% width, 100% height
         layerIds.forEach(id => {
           const el = document.getElementById(id);
           if (el) {
@@ -1101,13 +1102,13 @@ $('#go').addEventListener('click', async () => {
           }
         });
 
-        // Create matching full-height right-eye container (50vw to 100vw)
+        // Right eye container: 50vw to 100vw
         rightEyeWrap = document.createElement('div');
         rightEyeWrap.id = 'vr-right-eye';
-        rightEyeWrap.style.cssText = 'position:fixed;top:0;left:50vw;width:100vw;height:100vh;transform-origin:0 0;transform:scale(0.5, 1);overflow:hidden;pointer-events:none;z-index:10;';
+        rightEyeWrap.style.cssText = 'position:fixed;top:0;left:50vw;width:100vw;height:100vh;transform-origin:0 0;transform:scale(0.5, 1);overflow:hidden;pointer-events:none;z-index:10;background:#000;';
         document.body.appendChild(rightEyeWrap);
 
-        // Buffer canvas for camera + WebGL + hand tracking
+        // Canvas for camera/starry-env + 3D WebGL + hand tracking
         rightCanvas = document.createElement('canvas');
         rightCanvas.width = 640;
         rightCanvas.height = 360;
@@ -1115,13 +1116,46 @@ $('#go').addEventListener('click', async () => {
         rightEyeWrap.appendChild(rightCanvas);
         rightCtx = rightCanvas.getContext('2d', { alpha: false });
 
-        // Clone #world once so iframes (YouTube) stay loaded and playing
+        // Clone #world for the right eye
         const worldEl = document.getElementById('world');
         if (worldEl) {
           rightWorldClone = worldEl.cloneNode(true);
           rightWorldClone.id = 'world-right';
-          rightWorldClone.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;z-index:2;';
+          rightWorldClone.style.cssText = worldEl.style.cssText;
+          rightWorldClone.style.left = '0';
+          rightWorldClone.style.zIndex = '2';
           rightEyeWrap.appendChild(rightWorldClone);
+
+          // Mirror every style/class/attribute change inside #world automatically
+          worldObserver = new MutationObserver(() => {
+            if (!vrOn || !worldEl || !rightWorldClone) return;
+            rightWorldClone.setAttribute('style', worldEl.getAttribute('style') || '');
+            rightWorldClone.style.left = '0';
+            rightWorldClone.style.transform = '';
+
+            const srcAll = worldEl.querySelectorAll('*');
+            const dstAll = rightWorldClone.querySelectorAll('*');
+            if (srcAll.length !== dstAll.length) {
+              rightWorldClone.innerHTML = worldEl.innerHTML;
+              return;
+            }
+            for (let i = 0; i < srcAll.length; i++) {
+              const s = srcAll[i];
+              const d = dstAll[i];
+              if (s.tagName === 'IFRAME') continue; // Never reload YouTube iframe
+              const sStyle = s.getAttribute('style');
+              if (d.getAttribute('style') !== sStyle) {
+                if (sStyle === null) d.removeAttribute('style');
+                else d.setAttribute('style', sStyle);
+              }
+              const sClass = s.getAttribute('class');
+              if (d.getAttribute('class') !== sClass) {
+                if (sClass === null) d.removeAttribute('class');
+                else d.setAttribute('class', sClass);
+              }
+            }
+          });
+          worldObserver.observe(worldEl, { attributes: true, subtree: true, childList: true });
         }
 
         let frameSkip = 0;
@@ -1129,53 +1163,30 @@ $('#go').addEventListener('click', async () => {
           if (!vrOn) return;
           loopId = requestAnimationFrame(renderRightEye);
 
-          // Mirror canvases every 2nd frame for smooth 60 fps
           frameSkip = (frameSkip + 1) % 2;
           if (frameSkip === 0) {
             rightCtx.fillStyle = '#000';
             rightCtx.fillRect(0, 0, 640, 360);
-            ['cam', 'gl', 'fx', 'hands'].forEach(id => {
+
+            // Respect opacity & display so Starry VR mode (#env) and Camera Passthrough (#cam) match!
+            ['cam', 'env', 'gl', 'fx', 'hands'].forEach(id => {
               const src = document.getElementById(id);
-              if (src && getComputedStyle(src).display !== 'none') {
+              if (!src) return;
+              const st = getComputedStyle(src);
+              const op = parseFloat(st.opacity);
+              if (st.display !== 'none' && st.visibility !== 'hidden' && op > 0.05) {
+                rightCtx.globalAlpha = op;
                 try { rightCtx.drawImage(src, 0, 0, 640, 360); } catch (e) {}
               }
             });
-          }
-
-          // Sync #world CSS variables + non-SVG elements (captures 6DoF camera rig regardless of tag name)
-          if (worldEl && rightWorldClone) {
-            rightWorldClone.style.perspective = worldEl.style.perspective;
-            rightWorldClone.style.perspectiveOrigin = worldEl.style.perspectiveOrigin;
-            if (worldEl.style.cssText) {
-              // Copy any inline CSS custom properties (--x, --y, --z, etc.) from #world
-              for (let i = 0; i < worldEl.style.length; i++) {
-                const prop = worldEl.style[i];
-                if (prop.startsWith('--')) {
-                  rightWorldClone.style.setProperty(prop, worldEl.style.getPropertyValue(prop));
-                }
-              }
-            }
-
-            const srcNodes = worldEl.querySelectorAll(':not(svg):not(path):not(circle):not(line):not(polyline):not(polygon):not(rect):not(g)');
-            const dstNodes = rightWorldClone.querySelectorAll(':not(svg):not(path):not(circle):not(line):not(polyline):not(polygon):not(rect):not(g)');
-
-            if (srcNodes.length !== dstNodes.length) {
-              rightWorldClone.innerHTML = worldEl.innerHTML;
-            } else {
-              for (let i = 0; i < srcNodes.length; i++) {
-                const s = srcNodes[i];
-                const d = dstNodes[i];
-                if (d.style.transform !== s.style.transform) d.style.transform = s.style.transform;
-                if (d.style.display !== s.style.display) d.style.display = s.style.display;
-                if (d.style.opacity !== s.style.opacity) d.style.opacity = s.style.opacity;
-              }
-            }
+            rightCtx.globalAlpha = 1;
           }
         }
         renderRightEye();
       } else {
         btn.textContent = 'Monster VR Split';
         cancelAnimationFrame(loopId);
+        if (worldObserver) worldObserver.disconnect();
         if (rightEyeWrap) rightEyeWrap.remove();
         layerIds.forEach(id => {
           const el = document.getElementById(id);
